@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# --- Privacidad de clientes y cotizaciones (App Todo Riesgo Incendio) ---
+expedientes/
+*.pdf
+expediente_*.json
+propuesta_*.txt
+diagnostico_*.txt
+*.xlsx
+*.csv
