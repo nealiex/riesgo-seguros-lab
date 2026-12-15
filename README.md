@@ -14,6 +14,8 @@ Plataforma abierta de análisis cuantitativo de riesgo y decisión de aseguramie
 ```text
 riesgo-seguros-lab/
 ├── app.py                     # Punto de entrada Streamlit
+├── pyproject.toml             # Configuración de pytest
+├── requirements.txt           # Dependencias de producción
 ├── riesgo/
 │   ├── core/                  # Núcleo actuarial (independiente de la UI)
 │   │   ├── catalogos.py       # Tablas de peligros, giros, zonas y protecciones
@@ -28,8 +30,17 @@ riesgo-seguros-lab/
 │   └── ui/                    # Capa de presentación Streamlit
 │       ├── estado.py          # session_state, caché, saneamiento y formato USD/HNL
 │       ├── sidebar.py         # Privacidad, expedientes y parámetros globales
-│       └── tabs/              # Una vista modular por cada pestaña (1 a 6)
-└── tests/                     # Pruebas unitarias (pytest)
+│       └── tabs/              # Vistas por pestaña
+│           ├── perfil.py      # 1 · Perfil del Cliente
+│           ├── cotizaciones.py# 2 · Cotizaciones y carga PDF
+│           ├── perdida.py     # 3 · Pérdida esperada
+│           ├── comparacion.py # 4 · Comparación y robustez
+│           ├── presentacion.py# 5 · Presentación Cliente y Coherencia
+│           └── supuestos.py   # 6 · Supuestos técnicos
+└── tests/                     # Pruebas unitarias y de integración (pytest)
+    ├── test_core.py
+    ├── test_extractor.py
+    └── test_app.py
 ```
 
 ## Ejecución local y pruebas
@@ -42,5 +53,6 @@ streamlit run app.py
 Para ejecutar la suite de pruebas:
 
 ```bash
+pip install pytest
 pytest
 ```
