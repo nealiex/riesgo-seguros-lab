@@ -1,9 +1,46 @@
-Simulador Actuarial de Riesgo Patrimonial · Honduras
+# Simulador Actuarial de Riesgo Patrimonial · Honduras
 
 Plataforma abierta de análisis cuantitativo de riesgo y decisión de aseguramiento (**Todo Riesgo Incendio y líneas aliadas**) calibrada a la exposición geográfica, constructiva y tarifaria de **Honduras**.
 
-### Capacidades principales
+## Capacidades principales
+
 * **Simulación Monte Carlo:** Modelación estocástica de frecuencia (Poisson-Gamma con correlación climática) y severidad (Beta parcial + pérdida total) en horizontes de 1 a 5 años.
-* **Calibración territorial para Honduras:** Parámetros ajustables por macro-zona (Valle Central, Costa Norte, Zona Sur y Occidente), micro-ubicación hídrica, sistema constructivo y medidas de protección física.
-* **Evaluación comparativa de cotizaciones (USD / HNL):** Cálculo de deducibles por peligro, detección de infraseguro, exclusiones, costo total esperado, TVaR95, ranking multicriterio TOPSIS e incertidumbre de parámetros (Beta-PERT).
+* **Calibración territorial para Honduras:** Parámetros ajustables por macro-zona (Valle Central, Costa Norte, Zona Sur y Occidente), micro-ubicación hídrica, sistema constructivo y 10 medidas de protección física.
+* **Evaluación comparativa de cotizaciones (USD / HNL):** Cálculo de deducibles simples y escalonados por peligro, detección de infraseguro y brechas de cobertura, costo total esperado, TVaR95, ranking multicriterio TOPSIS e incertidumbre de parámetros (Beta-PERT).
 * **Privacidad por diseño:** Procesamiento en memoria RAM sin retención persistente de expedientes ni cotizaciones en servidores públicos.
+
+## Arquitectura del proyecto
+
+```text
+riesgo-seguros-lab/
+├── app.py                     # Punto de entrada Streamlit
+├── riesgo/
+│   ├── core/                  # Núcleo actuarial (independiente de la UI)
+│   │   ├── catalogos.py       # Tablas de peligros, giros, zonas y protecciones
+│   │   ├── perfil.py          # Valoración patrimonial y autocalibración
+│   │   ├── liquidacion.py     # Deducibles, infraseguro, TVaR, comparación y TOPSIS
+│   │   ├── simulacion.py      # Monte Carlo e incertidumbre Beta-PERT
+│   │   ├── auditoria.py       # Auditoría de coherencia, alertas y efectos prácticos
+│   │   ├── propuesta.py       # Beneficios y redacción de propuesta comercial
+│   │   └── expedientes.py     # Ejemplos sintéticos y persistencia JSON
+│   ├── pdf/
+│   │   └── extractor.py       # Lectura de cotizaciones PDF en memoria y Ollama opcional
+│   └── ui/                    # Capa de presentación Streamlit
+│       ├── estado.py          # session_state, caché, saneamiento y formato USD/HNL
+│       ├── sidebar.py         # Privacidad, expedientes y parámetros globales
+│       └── tabs/              # Una vista modular por cada pestaña (1 a 6)
+└── tests/                     # Pruebas unitarias (pytest)
+```
+
+## Ejecución local y pruebas
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+Para ejecutar la suite de pruebas:
+
+```bash
+pytest
+```
