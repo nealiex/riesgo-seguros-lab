@@ -26,17 +26,43 @@ def listar_expedientes_locales() -> list[str]:
     return sorted(f.name for f in CARPETA_EXP.iterdir() if f.suffix == ".json") if CARPETA_EXP.is_dir() else []
 
 
+def _polizas_vacia() -> pd.DataFrame:
+    return pd.DataFrame({
+        "aseguradora": pd.Series(dtype="object"),
+        "moneda": pd.Series(dtype="object"),
+        "prima_neta": pd.Series(dtype="float64"),
+        "prima_total": pd.Series(dtype="float64"),
+        "suma_asegurada": pd.Series(dtype="float64"),
+        "rc_limite": pd.Series(dtype="float64"),
+        "cubre_edificio": pd.Series(dtype="bool"),
+        "cubre_contenidos": pd.Series(dtype="bool"),
+        "cubre_lucro": pd.Series(dtype="bool"),
+        "solidez": pd.Series(dtype="int64"),
+        "servicio": pd.Series(dtype="int64"),
+    })[COLS_POLIZAS]
+
+
+def _matriz_vacia() -> pd.DataFrame:
+    return pd.DataFrame({
+        "aseguradora": pd.Series(dtype="object"),
+        "moneda": pd.Series(dtype="object"),
+        "peligro": pd.Series(dtype="object"),
+        "cubre": pd.Series(dtype="bool"),
+        **{c: pd.Series(dtype="float64") for c in NUM_COLS_MATRIZ},
+    })[COLS_MATRIZ]
+
+
 def sanear_polizas(polizas_df: pd.DataFrame, moneda_defecto: str = "USD") -> pd.DataFrame:
-    """Asegura columnas completas y moneda válida (USD/HNL) en cada cotización."""
+    """Asegura columnas completas, tipos numéricos estrictos y moneda válida (USD/HNL)."""
     mon_def = normalizar_moneda(moneda_defecto)
     if polizas_df is None or polizas_df.empty:
-        return pd.DataFrame(columns=COLS_POLIZAS)
+        return _polizas_vacia()
     pol = polizas_df.copy()
     for col in COLS_POLIZAS:
         if col not in pol.columns:
             if col == "moneda":
                 pol[col] = mon_def
-            elif col in ("cubre_edificio",):
+            elif col == "cubre_edificio":
                 pol[col] = True
             elif col in ("cubre_contenidos", "cubre_lucro"):
                 pol[col] = False
@@ -46,22 +72,31 @@ def sanear_polizas(polizas_df: pd.DataFrame, moneda_defecto: str = "USD") -> pd.
                 pol[col] = ""
             else:
                 pol[col] = 0.0
-    pol["moneda"] = pol["moneda"].map(lambda x: normalizar_moneda(x, mon_def))
+
+    pol["aseguradora"] = pol["aseguradora"].fillna("").astype(str)
+    pol["moneda"] = pol["moneda"].map(lambda x: normalizar_moneda(x, mon_def)).astype(str)
+    for c in ("prima_neta", "prima_total", "suma_asegurada", "rc_limite"):
+        pol[c] = pd.to_numeric(pol[c], errors="coerce").fillna(0.0).astype("float64")
+    for c in ("solidez", "servicio"):
+        pol[c] = pd.to_numeric(pol[c], errors="coerce").fillna(5).astype("int64")
+    pol["cubre_edificio"] = pol["cubre_edificio"].fillna(True).astype(bool)
+    pol["cubre_contenidos"] = pol["cubre_contenidos"].fillna(False).astype(bool)
+    pol["cubre_lucro"] = pol["cubre_lucro"].fillna(False).astype(bool)
     return pol[COLS_POLIZAS]
 
 
 def sanear_matriz(polizas_df: pd.DataFrame, matriz_df: pd.DataFrame) -> pd.DataFrame:
     """Sincroniza filas de deducibles y moneda con las pólizas activas manteniendo tipos consistentes."""
     if polizas_df is None or polizas_df.empty:
-        return pd.DataFrame(columns=COLS_MATRIZ)
+        return _matriz_vacia()
     pol = sanear_polizas(polizas_df)
-    pol_validas = pol[pol["aseguradora"].dropna().astype(str).str.strip().ne("").reindex(pol.index, fill_value=False)]
-    activas = [str(a).strip() for a in pol_validas["aseguradora"].dropna().unique() if str(a).strip()]
+    pol_validas = pol[pol["aseguradora"].astype(str).str.strip().ne("")]
+    activas = [str(a).strip() for a in pol_validas["aseguradora"].unique() if str(a).strip()]
     if not activas:
-        return pd.DataFrame(columns=COLS_MATRIZ)
+        return _matriz_vacia()
 
     mapa_mon = dict(zip(pol_validas["aseguradora"].astype(str).str.strip(), pol_validas["moneda"]))
-    mat = matriz_df.copy() if (matriz_df is not None and not matriz_df.empty) else pd.DataFrame(columns=COLS_MATRIZ)
+    mat = matriz_df.copy() if (matriz_df is not None and not matriz_df.empty) else _matriz_vacia()
     for col in COLS_MATRIZ:
         if col not in mat.columns:
             mat[col] = True if col == "cubre" else ("USD" if col == "moneda" else ("" if col in ("aseguradora", "peligro") else 0.0))
@@ -71,9 +106,9 @@ def sanear_matriz(polizas_df: pd.DataFrame, matriz_df: pd.DataFrame) -> pd.DataF
     existentes = set(mat["aseguradora"].unique())
     res = pd.concat([mat, *(plantilla_matriz(a, mapa_mon.get(a, "USD")) for a in activas if a not in existentes)], ignore_index=True)[COLS_MATRIZ]
     res["moneda"] = res["aseguradora"].map(lambda a: mapa_mon.get(a, "USD"))
-    res["cubre"] = res["cubre"].astype(bool)
+    res["cubre"] = res["cubre"].fillna(True).astype(bool)
     for c in NUM_COLS_MATRIZ:
-        res[c] = pd.to_numeric(res[c], errors="coerce").fillna(0.0).astype(float)
+        res[c] = pd.to_numeric(res[c], errors="coerce").fillna(0.0).astype("float64")
     return res
 
 

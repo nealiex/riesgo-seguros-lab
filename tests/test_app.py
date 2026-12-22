@@ -30,3 +30,14 @@ def test_app_cambio_moneda_hnl_y_anonimizar():
     btn_anon.click().run()
     assert not at.exception
     assert at.session_state.perfil["cliente"] == "Cliente Confidencial #001"
+
+
+def test_nuevo_cliente_mantiene_tipos_numericos_editables():
+    at = AppTest.from_file(APP_PATH, default_timeout=60)
+    at.run()
+    btn_nuevo = next(b for b in at.sidebar.button if "Nuevo cliente" in b.label)
+    btn_nuevo.click().run()
+    assert not at.exception
+    pol = at.session_state.polizas_base
+    for col in ("prima_neta", "prima_total", "suma_asegurada", "rc_limite"):
+        assert pol[col].dtype == "float64"

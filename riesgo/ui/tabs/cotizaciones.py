@@ -28,10 +28,10 @@ def _render_carga_pdf() -> None:
         texto_pdf = leer_pdf(f)
         c = extraer_campos(texto_pdf, tc=ss.perfil["tc"])
         with st.expander(f"{f.name} ({c['moneda_detectada']})", expanded=True):
-            st.json({k: v for k, v in c.items() if k not in ("lineas_deducible", "asegurado")})
-            st.write("Líneas con deducibles detectadas:", c["lineas_deducible"])
+            if c["lineas_deducible"]:
+                st.write("Líneas con deducibles detectadas:", c["lineas_deducible"])
 
-            col_a, col_m, col_b = st.columns([1.8, 0.8, 1.4])
+            col_a, col_m = st.columns([2.2, 0.8])
             nombre = col_a.text_input("Nombre de la aseguradora", c["aseguradora"] or f"Aseguradora ({f.name})", key=f"n_{f.name}").strip()
             mon_pdf = col_m.selectbox(
                 "Moneda cotización",
@@ -40,7 +40,15 @@ def _render_carga_pdf() -> None:
                 key=f"m_{f.name}",
             )
 
-            if col_a.button("➕ Añadir / actualizar cotización en comparador", key=f"b_{f.name}"):
+            sa_fallback = round(convertir_monto(ss.perfil["val_edificio"], ss.perfil["moneda"], mon_pdf, ss.perfil["tc"]), 2)
+            p1, p2, p3, p4 = st.columns(4)
+            pn_val = p1.number_input(f"Prima neta ({mon_pdf})", value=float(c["prima_neta"] or 0.0), min_value=0.0, step=10.0, key=f"pn_{f.name}")
+            pt_val = p2.number_input(f"Prima total ({mon_pdf})", value=float(c["prima_total"] or 0.0), min_value=0.0, step=10.0, key=f"pt_{f.name}")
+            sa_val = p3.number_input(f"Suma asegurada ({mon_pdf})", value=float(c["suma_asegurada"] or sa_fallback), min_value=0.0, step=1000.0, key=f"sa_{f.name}")
+            rc_val = p4.number_input(f"Límite RC ({mon_pdf})", value=float(c["rc_limite"] or 0.0), min_value=0.0, step=500.0, key=f"rc_{f.name}")
+
+            b1, b2 = st.columns(2)
+            if b1.button("➕ Añadir / actualizar cotización en comparador", key=f"b_{f.name}", width="stretch"):
                 mat = plantilla_matriz(nombre, moneda=mon_pdf)
                 if usar_llm and modelo:
                     ded = extraer_con_llm(texto_pdf, modelo, moneda=mon_pdf)
@@ -56,14 +64,13 @@ def _render_carga_pdf() -> None:
                         st.warning("El LLM local no respondió; completa los deducibles manualmente abajo.")
 
                 pol_act, mat_act = ss.get("polizas_actual", ss.polizas_base), ss.get("matriz_actual", ss.matriz_base)
-                sa_fallback = convertir_monto(ss.perfil["val_edificio"], ss.perfil["moneda"], mon_pdf, ss.perfil["tc"])
                 nueva_pol = pd.DataFrame([{
                     "aseguradora": nombre,
                     "moneda": mon_pdf,
-                    "prima_neta": c["prima_neta"] or 0.0,
-                    "prima_total": c["prima_total"] or 0.0,
-                    "suma_asegurada": c["suma_asegurada"] or round(sa_fallback, 2),
-                    "rc_limite": c["rc_limite"] or 0.0,
+                    "prima_neta": float(pn_val),
+                    "prima_total": float(pt_val),
+                    "suma_asegurada": float(sa_val),
+                    "rc_limite": float(rc_val),
                     "cubre_edificio": True, "cubre_contenidos": False, "cubre_lucro": False, "solidez": 5, "servicio": 5,
                 }])
                 fijar_tablas(
@@ -72,14 +79,14 @@ def _render_carga_pdf() -> None:
                 )
                 st.rerun()
 
-            if col_b.button("👤 Aplicar valores y giro al Perfil (sin nombre personal)", key=f"p_{f.name}"):
+            if b2.button("👤 Aplicar valores y giro al Perfil (sin nombre personal)", key=f"p_{f.name}", width="stretch"):
                 mon_ant = ss.perfil.get("moneda", "USD")
                 if mon_pdf != mon_ant:
                     for k in COLS_PATRIMONIO:
                         ss.perfil[k] = round(convertir_monto(float(ss.perfil.get(k, 0.0)), mon_ant, mon_pdf, float(ss.perfil["tc"])), 2)
                     ss.perfil["moneda"] = mon_pdf
-                if c["suma_asegurada"]:
-                    ss.perfil["val_edificio"] = float(c["suma_asegurada"])
+                if sa_val > 0:
+                    ss.perfil["val_edificio"] = float(sa_val)
                 if c["giro_sugerido"] in GIROS:
                     ss.perfil["giro"] = c["giro_sugerido"]
                 limpiar_widgets_perfil()
@@ -95,22 +102,25 @@ def render_tab_cotizaciones() -> None:
     st.divider()
     st.subheader("Condiciones generales y alcance de bienes por póliza (editable, USD o HNL)")
     st.caption(
-        "Cada cotización puede ingresarse en **HNL** o **USD** seleccionando su columna **Moneda**. "
+        "Puedes editar directamente la **Prima neta**, **Prima total**, **Suma asegurada**, **Límite RC** y **Moneda** (`HNL` o `USD`) en la tabla. "
         "Si comparas ofertas en monedas distintas, se usa el tipo de cambio de la Pestaña 1 solo para compararlas en igualdad de condiciones."
     )
-    monto_col = lambda label: st.column_config.NumberColumn(label, min_value=0.0, format="%,.2f")
+    monto_col = lambda label: st.column_config.NumberColumn(label, min_value=0.0, step=0.01, default=0.0, format="%.2f", disabled=False)
+    score_col = lambda label: st.column_config.NumberColumn(label, min_value=1, max_value=10, step=1, default=5, format="%d", disabled=False)
     ed_pol = st.data_editor(
         ss.polizas_base, num_rows="dynamic", width="stretch", key=f"ed_pol_{ss.grid_ver}",
         column_config={
-            "aseguradora": st.column_config.TextColumn("Aseguradora"),
-            "moneda": st.column_config.SelectboxColumn("Moneda", options=["USD", "HNL"], default=ss.perfil.get("moneda", "USD"), required=True),
+            "aseguradora": st.column_config.TextColumn("Aseguradora", disabled=False),
+            "moneda": st.column_config.SelectboxColumn("Moneda", options=["USD", "HNL"], default=ss.perfil.get("moneda", "USD"), required=True, disabled=False),
             "prima_neta": monto_col("Prima neta"),
             "prima_total": monto_col("Prima total"),
             "suma_asegurada": monto_col("Suma asegurada"),
             "rc_limite": monto_col("Límite RC"),
-            "cubre_edificio": st.column_config.CheckboxColumn("Edificio"),
-            "cubre_contenidos": st.column_config.CheckboxColumn("Inventario/Eq."),
-            "cubre_lucro": st.column_config.CheckboxColumn("Lucro cesante"),
+            "cubre_edificio": st.column_config.CheckboxColumn("Edificio", default=True, disabled=False),
+            "cubre_contenidos": st.column_config.CheckboxColumn("Inventario/Eq.", default=False, disabled=False),
+            "cubre_lucro": st.column_config.CheckboxColumn("Lucro cesante", default=False, disabled=False),
+            "solidez": score_col("Solidez (1-10)"),
+            "servicio": score_col("Servicio (1-10)"),
         },
     )
     st.caption("Marca qué partidas cubre cada cotización (Edificio, Inventario/Eq., Lucro cesante) para detectar brechas patrimoniales o infraseguro.")
@@ -127,15 +137,15 @@ def render_tab_cotizaciones() -> None:
 
     st.subheader("Matriz de cobertura y deducibles por peligro (editable, en la moneda de cada póliza)")
     st.caption("Porcentajes en escala **0 a 100** (ej. `2.0` = 2%). Mínimos y umbrales se ingresan en la **moneda propia** de cada póliza (HNL o USD).")
-    pct_col = lambda label: st.column_config.NumberColumn(label, min_value=0.0, max_value=100.0, step=0.5, format="%.2f%%")
-    num_col = lambda label, step=50.0: st.column_config.NumberColumn(label, min_value=0.0, step=step, format="%,.2f")
+    pct_col = lambda label: st.column_config.NumberColumn(label, min_value=0.0, max_value=100.0, step=0.5, default=0.0, format="%.2f%%", disabled=False)
+    num_col = lambda label, step=50.0: st.column_config.NumberColumn(label, min_value=0.0, step=step, default=0.0, format="%.2f", disabled=False)
     ed_mat = st.data_editor(
         ss.matriz_base, num_rows="fixed", width="stretch", key=f"ed_mat_{ss.grid_ver}", height=440,
         column_config={
             "aseguradora": st.column_config.TextColumn("Aseguradora", disabled=True),
             "moneda": st.column_config.TextColumn("Moneda", disabled=True),
             "peligro": st.column_config.TextColumn("Peligro", disabled=True),
-            "cubre": st.column_config.CheckboxColumn("Cubre"),
+            "cubre": st.column_config.CheckboxColumn("Cubre", disabled=False),
             "pct_perdida": pct_col("% Pérdida"),
             "pct_suma": pct_col("% Suma Aseg."),
             "minimo": num_col("Mínimo"),
