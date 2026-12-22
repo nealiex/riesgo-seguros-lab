@@ -23,6 +23,7 @@ def test_app_cambio_moneda_hnl_y_anonimizar():
     at.selectbox[0].select("HNL").run()
     assert not at.exception
     assert at.session_state.perfil["moneda"] == "HNL"
+    assert at.session_state.perfil["val_edificio"] == 250000.0 * 26.0
 
     # Botón Anonimizar en barra lateral
     btn_anon = next(b for b in at.sidebar.button if "Anonimizar" in b.label)

@@ -1,8 +1,8 @@
-"""Pruebas unitarias para el extractor de cotizaciones PDF."""
+"""Pruebas unitarias para el extractor de cotizaciones PDF (HNL y USD nativos)."""
 
 import pytest
 
-from riesgo.pdf import extraer_campos
+from riesgo.pdf import detectar_moneda, extraer_campos
 
 
 def test_extraer_campos_usd_con_decimales():
@@ -18,7 +18,8 @@ def test_extraer_campos_usd_con_decimales():
     """
     res = extraer_campos(texto, tc=26.0)
     assert res["aseguradora"] == "Ficohsa Seguros"
-    assert res["moneda_detectada"] == "USD"
+    assert res["moneda"] == "USD"
+    assert res["moneda_detectada"] == "USD (Dólares)"
     assert res["suma_asegurada"] == pytest.approx(250000.0)
     assert res["prima_neta"] == pytest.approx(720.50)
     assert res["prima_total"] == pytest.approx(850.0)
@@ -27,18 +28,27 @@ def test_extraer_campos_usd_con_decimales():
     assert len(res["lineas_deducible"]) == 1
 
 
-def test_extraer_campos_lempiras_montos_enteros():
+def test_extraer_campos_lempiras_conserva_montos_nativos():
     texto = """
     Seguros Atlántida
-    Suma Asegurada: L. 2,600,000
+    Moneda: Lempiras
+    Suma Asegurada: L 2,600,000
     Prima Neta: Lps. 13,000
-    Prima Total: Lps. 15,600
+    Prima Total: L. 15,600
     Responsabilidad Civil: HNL 520,000
     """
     res = extraer_campos(texto, tc=26.0)
     assert res["aseguradora"] == "Seguros Atlántida"
-    assert res["moneda_detectada"] == "HNL (convertido a USD)"
-    assert res["suma_asegurada"] == pytest.approx(100000.0)
-    assert res["prima_neta"] == pytest.approx(500.0)
-    assert res["prima_total"] == pytest.approx(600.0)
-    assert res["rc_limite"] == pytest.approx(20000.0)
+    assert res["moneda"] == "HNL"
+    assert res["moneda_detectada"] == "HNL (Lempiras)"
+    assert res["suma_asegurada"] == pytest.approx(2600000.0)
+    assert res["prima_neta"] == pytest.approx(13000.0)
+    assert res["prima_total"] == pytest.approx(15600.0)
+    assert res["rc_limite"] == pytest.approx(520000.0)
+
+
+def test_detectar_moneda_formatos_honduras():
+    assert detectar_moneda("Prima total: L 12,500.00 · Deducible mínimo L 2,500") == "HNL"
+    assert detectar_moneda("Moneda: Lempiras\nPrima total: 15,000.00") == "HNL"
+    assert detectar_moneda("Moneda: Dólares\nPrima total: 800.00") == "USD"
+    assert detectar_moneda("Prima total: US$ 1,200.00") == "USD"

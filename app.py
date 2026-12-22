@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import streamlit as st
 
 from riesgo import __version__
-from riesgo.core import comparar, priors_puntuales, resumen_incertidumbre, topsis, valor_total_patrimonio
+from riesgo.core import (
+    comparar, perfil_a_usd, polizas_y_matriz_a_usd, priors_puntuales,
+    resumen_incertidumbre, topsis, valor_total_patrimonio,
+)
 from riesgo.ui.estado import incertidumbre_cached, inicializar_estado, simular_cached
 from riesgo.ui.sidebar import render_sidebar
 from riesgo.ui.tabs import (
@@ -49,15 +54,17 @@ if polizas.empty:
     st.stop()
 
 matriz_activa["cubre"] = matriz_activa["cubre"].astype(bool)
-val_sim = max(valor_total_patrimonio(ss.perfil), 1.0)
+tc = float(ss.perfil.get("tc", 26.0))
+perfil_usd = perfil_a_usd(ss.perfil)
+polizas_usd, matriz_usd = polizas_y_matriz_a_usd(polizas, matriz_activa, tc)
+
+val_sim = max(valor_total_patrimonio(perfil_usd), 1.0)
 ev = simular_cached(val_sim, priors_puntuales(ss.priors), cfg.sims, cfg.seed)
-perfil_tuple = tuple((k, v) for k, v in ss.perfil.items() if k != "protecciones")
-prots_tuple = tuple(sorted(ss.perfil["protecciones"].items()))
-inc = incertidumbre_cached(val_sim, ss.priors, polizas, matriz_activa, cfg.draws, cfg.aversion, cfg.horizonte, perfil_tuple, prots_tuple)
+inc = incertidumbre_cached(val_sim, ss.priors, polizas_usd, matriz_usd, cfg.draws, cfg.aversion, cfg.horizonte, json.dumps(perfil_usd, sort_keys=True))
 costos, resumen = resumen_incertidumbre(inc)
 bruto = np.bincount(ev["anio"].values, weights=ev["perdida"].values, minlength=cfg.sims)
 
-res, por_peligro = comparar(ev, polizas, matriz_activa, cfg.sims, cfg.aversion, cfg.horizonte, perfil=ss.perfil)
+res, por_peligro = comparar(ev, polizas_usd, matriz_usd, cfg.sims, cfg.aversion, cfg.horizonte, perfil=perfil_usd)
 res["Puntaje multicriterio"] = topsis(res, cfg.pesos_topsis) if len(res) > 1 else 1.0
 
 with t3:
@@ -65,4 +72,4 @@ with t3:
 with t4:
     render_tab_comparacion(res, por_peligro, costos, resumen, cfg.horizonte)
 with t5:
-    render_tab_presentacion(polizas, matriz_activa, ev, res, val_sim, cfg.sims, cfg.horizonte)
+    render_tab_presentacion(polizas_usd, matriz_usd, ev, res, val_sim, cfg.sims, cfg.horizonte, perfil_usd=perfil_usd)

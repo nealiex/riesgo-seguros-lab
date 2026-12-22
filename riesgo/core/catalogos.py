@@ -30,11 +30,11 @@ PELIGROS_DEFECTO = pd.DataFrame(
 )
 
 COLS_MATRIZ = [
-    "aseguradora", "peligro", "cubre", "pct_perdida", "pct_suma", "minimo",
+    "aseguradora", "moneda", "peligro", "cubre", "pct_perdida", "pct_suma", "minimo",
     "umbral_perdida", "pct_perdida_arriba", "pct_suma_arriba", "minimo_arriba",
 ]
 COLS_POLIZAS = [
-    "aseguradora", "prima_neta", "prima_total", "suma_asegurada", "rc_limite",
+    "aseguradora", "moneda", "prima_neta", "prima_total", "suma_asegurada", "rc_limite",
     "cubre_edificio", "cubre_contenidos", "cubre_lucro", "solidez", "servicio",
 ]
 
@@ -89,3 +89,4 @@ PROTECCIONES_CONFIG: dict[str, tuple[str, list[tuple[int, str, float]]]] = {
 }
 
 ETIQUETAS_PROTECCIONES: dict[str, str] = {k: v[0] for k, v in PROTECCIONES_CONFIG.items()}
+

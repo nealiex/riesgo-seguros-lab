@@ -116,6 +116,38 @@ def test_exportar_importar_expediente_roundtrip_y_migracion_v3():
     assert len(cargado["matriz"]) == len(matriz)
 
     # Verificar migración automática de porcentajes 0-1 (versiones < 3.4) a 0-100
-    raw_old = raw.replace('"version": 4.0', '"version": 3.2').replace('"pct_perdida": 5.0', '"pct_perdida": 0.05').replace('"pct_suma": 2.0', '"pct_suma": 0.02').replace('"pct_perdida": 2.0', '"pct_perdida": 0.02').replace('"pct_suma_arriba": 2.0', '"pct_suma_arriba": 0.02')
+    raw_old = raw.replace('"version": 4.1', '"version": 3.2').replace('"pct_perdida": 5.0', '"pct_perdida": 0.05').replace('"pct_suma": 2.0', '"pct_suma": 0.02').replace('"pct_perdida": 2.0', '"pct_perdida": 0.02').replace('"pct_suma_arriba": 2.0', '"pct_suma_arriba": 0.02')
     migrado = importar_expediente(raw_old)
     assert migrado["matriz"]["pct_perdida"].max() == pytest.approx(5.0)
+
+
+def test_comparacion_mixta_hnl_y_usd_es_equivalente():
+    from riesgo.core import perfil_a_usd, polizas_y_matriz_a_usd
+
+    tc = 26.0
+    pol_usd, mat_usd = cotizaciones_ejemplo(tc=tc, moneda="USD")
+    pol_hnl, mat_hnl = cotizaciones_ejemplo(tc=tc, moneda="HNL")
+
+    # Póliza A en USD y Póliza A equivalente en HNL en la misma tabla
+    p_a_usd = pol_usd.iloc[[0]].copy()
+    p_a_hnl = pol_hnl.iloc[[0]].copy()
+    p_a_hnl["aseguradora"] = "Aseguradora A (en HNL)"
+    m_a_usd = mat_usd[mat_usd["aseguradora"] == p_a_usd.iloc[0]["aseguradora"]].copy()
+    m_a_hnl = mat_hnl[mat_hnl["aseguradora"] == pol_hnl.iloc[0]["aseguradora"]].copy()
+    m_a_hnl["aseguradora"] = "Aseguradora A (en HNL)"
+
+    pol_mix = pd.concat([p_a_usd, p_a_hnl], ignore_index=True)
+    mat_mix = pd.concat([m_a_usd, m_a_hnl], ignore_index=True)
+
+    # Perfil nativo en HNL equivalente a $250,000 USD
+    perfil_hnl = {**perfil_defecto(), "moneda": "HNL", "tc": tc, "val_edificio": 250000.0 * tc}
+    p_norm = perfil_a_usd(perfil_hnl)
+    assert valor_total_patrimonio(p_norm) == pytest.approx(250000.0)
+
+    pol_norm, mat_norm = polizas_y_matriz_a_usd(pol_mix, mat_mix, tc)
+    ev = simular(valor_total_patrimonio(p_norm), priors_puntuales(calibrar_perfil(p_norm)), anios=500, seed=42)
+    res, _ = comparar(ev, pol_norm, mat_norm, anios=500, perfil=p_norm)
+
+    assert res.iloc[0]["Costo total esperado"] == pytest.approx(res.iloc[1]["Costo total esperado"])
+    assert res.iloc[0]["Retención esperada"] == pytest.approx(res.iloc[1]["Retención esperada"])
+

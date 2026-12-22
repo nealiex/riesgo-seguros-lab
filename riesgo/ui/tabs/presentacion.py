@@ -6,19 +6,21 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from riesgo.core import diagnosticar_coherencia, escenario, generar_resumen_cliente
+from riesgo.core import diagnosticar_coherencia, escenario, generar_resumen_cliente, perfil_a_usd
 from riesgo.ui.estado import fmt, fmt2, moneda_cfg, slug
 
 
 def render_tab_presentacion(
     polizas: pd.DataFrame, matriz: pd.DataFrame, ev: pd.DataFrame,
     res: pd.DataFrame, val_sim: float, sims: int, horizonte: int,
+    perfil_usd: dict | None = None,
 ) -> None:
     ss = st.session_state
+    p_usd = perfil_usd if perfil_usd is not None else perfil_a_usd(ss.perfil)
     cod, fac, pref = moneda_cfg()
-    diag = diagnosticar_coherencia(ss.perfil, polizas, matriz, ev, res, sims, horizonte=horizonte, fmt_fn=fmt, fmt2_fn=fmt2)
-    texto_cliente = generar_resumen_cliente(ss.perfil, res, diag, fmt, fmt2)
-    nombre_slug = slug(ss.perfil["cliente"])
+    diag = diagnosticar_coherencia(p_usd, polizas, matriz, ev, res, sims, horizonte=horizonte, fmt_fn=fmt, fmt2_fn=fmt2)
+    texto_cliente = generar_resumen_cliente(p_usd, res, diag, fmt, fmt2)
+    nombre_slug = slug(p_usd["cliente"])
 
     st.subheader(f"1 · ¿Por qué asegurar tu negocio y qué beneficios incluye cada póliza? — {diag['cliente']}")
     costos_dia = [a["costo_diario"] for a in diag["auditoria_polizas"]]
@@ -88,7 +90,7 @@ def render_tab_presentacion(
 
     filas = []
     for _, p in polizas.iterrows():
-        esc = escenario(matriz[matriz["aseguradora"] == p["aseguradora"]], p["suma_asegurada"], pel, perdida, perfil=ss.perfil, row_poliza=p)
+        esc = escenario(matriz[matriz["aseguradora"] == p["aseguradora"]], p["suma_asegurada"], pel, perdida, perfil=p_usd, row_poliza=p)
         filas.append({
             "aseguradora": p["aseguradora"], "¿Cubierto?": "Sí" if esc["cubre"] else "NO",
             "Paga la aseguradora": esc["pagado"] * fac, "Deducible": esc["deducible"] * fac,

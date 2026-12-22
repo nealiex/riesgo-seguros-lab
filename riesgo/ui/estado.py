@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -9,7 +10,8 @@ import streamlit as st
 
 from riesgo.core import (
     COLS_MATRIZ, COLS_POLIZAS, calibrar_perfil, con_incertidumbre,
-    cotizaciones_ejemplo, importar_expediente, perfil_defecto, plantilla_matriz, simular,
+    cotizaciones_ejemplo, importar_expediente, normalizar_moneda,
+    perfil_defecto, plantilla_matriz, prefijo_moneda, simular,
 )
 
 CARPETA_EXP = Path(__file__).resolve().parents[2] / "expedientes"
@@ -24,23 +26,51 @@ def listar_expedientes_locales() -> list[str]:
     return sorted(f.name for f in CARPETA_EXP.iterdir() if f.suffix == ".json") if CARPETA_EXP.is_dir() else []
 
 
+def sanear_polizas(polizas_df: pd.DataFrame, moneda_defecto: str = "USD") -> pd.DataFrame:
+    """Asegura columnas completas y moneda válida (USD/HNL) en cada cotización."""
+    mon_def = normalizar_moneda(moneda_defecto)
+    if polizas_df is None or polizas_df.empty:
+        return pd.DataFrame(columns=COLS_POLIZAS)
+    pol = polizas_df.copy()
+    for col in COLS_POLIZAS:
+        if col not in pol.columns:
+            if col == "moneda":
+                pol[col] = mon_def
+            elif col in ("cubre_edificio",):
+                pol[col] = True
+            elif col in ("cubre_contenidos", "cubre_lucro"):
+                pol[col] = False
+            elif col in ("solidez", "servicio"):
+                pol[col] = 5
+            elif col == "aseguradora":
+                pol[col] = ""
+            else:
+                pol[col] = 0.0
+    pol["moneda"] = pol["moneda"].map(lambda x: normalizar_moneda(x, mon_def))
+    return pol[COLS_POLIZAS]
+
+
 def sanear_matriz(polizas_df: pd.DataFrame, matriz_df: pd.DataFrame) -> pd.DataFrame:
-    """Sincroniza filas de deducibles con las pólizas activas manteniendo tipos consistentes."""
+    """Sincroniza filas de deducibles y moneda con las pólizas activas manteniendo tipos consistentes."""
     if polizas_df is None or polizas_df.empty:
         return pd.DataFrame(columns=COLS_MATRIZ)
-    activas = [str(a).strip() for a in polizas_df["aseguradora"].dropna().unique() if str(a).strip()]
+    pol = sanear_polizas(polizas_df)
+    pol_validas = pol[pol["aseguradora"].dropna().astype(str).str.strip().ne("").reindex(pol.index, fill_value=False)]
+    activas = [str(a).strip() for a in pol_validas["aseguradora"].dropna().unique() if str(a).strip()]
     if not activas:
         return pd.DataFrame(columns=COLS_MATRIZ)
 
+    mapa_mon = dict(zip(pol_validas["aseguradora"].astype(str).str.strip(), pol_validas["moneda"]))
     mat = matriz_df.copy() if (matriz_df is not None and not matriz_df.empty) else pd.DataFrame(columns=COLS_MATRIZ)
     for col in COLS_MATRIZ:
         if col not in mat.columns:
-            mat[col] = True if col == "cubre" else ("" if col in ("aseguradora", "peligro") else 0.0)
+            mat[col] = True if col == "cubre" else ("USD" if col == "moneda" else ("" if col in ("aseguradora", "peligro") else 0.0))
 
     mat["aseguradora"] = mat["aseguradora"].astype(str).str.strip()
     mat = mat[mat["aseguradora"].isin(activas)].drop_duplicates(subset=["aseguradora", "peligro"], keep="last")
     existentes = set(mat["aseguradora"].unique())
-    res = pd.concat([mat, *(plantilla_matriz(a) for a in activas if a not in existentes)], ignore_index=True)[COLS_MATRIZ]
+    res = pd.concat([mat, *(plantilla_matriz(a, mapa_mon.get(a, "USD")) for a in activas if a not in existentes)], ignore_index=True)[COLS_MATRIZ]
+    res["moneda"] = res["aseguradora"].map(lambda a: mapa_mon.get(a, "USD"))
     res["cubre"] = res["cubre"].astype(bool)
     for c in NUM_COLS_MATRIZ:
         res[c] = pd.to_numeric(res[c], errors="coerce").fillna(0.0).astype(float)
@@ -49,22 +79,34 @@ def sanear_matriz(polizas_df: pd.DataFrame, matriz_df: pd.DataFrame) -> pd.DataF
 
 def fijar_tablas(polizas_df: pd.DataFrame, matriz_df: pd.DataFrame) -> None:
     ss = st.session_state
-    pol_clean, mat_clean = polizas_df.copy(), sanear_matriz(polizas_df, matriz_df)
+    mon_def = ss.perfil.get("moneda", "USD") if "perfil" in ss else "USD"
+    pol_clean = sanear_polizas(polizas_df, moneda_defecto=mon_def)
+    mat_clean = sanear_matriz(pol_clean, matriz_df)
     ss.polizas_base, ss.matriz_base = pol_clean, mat_clean
     ss.polizas_actual, ss.matriz_actual = pol_clean.copy(), mat_clean.copy()
     ss.grid_ver = ss.get("grid_ver", 0) + 1
 
 
+def limpiar_widgets_perfil() -> None:
+    ss = st.session_state
+    for k in list(ss.keys()):
+        if k.startswith(("prot_", "val_")) or k == "perfil_moneda_sel":
+            ss.pop(k, None)
+
+
 def reset() -> None:
     ss = st.session_state
+    limpiar_widgets_perfil()
     ss.perfil = perfil_defecto()
-    fijar_tablas(*cotizaciones_ejemplo(ss.perfil["tc"]))
+    fijar_tablas(*cotizaciones_ejemplo(ss.perfil["tc"], moneda=ss.perfil["moneda"]))
     ss.priors, ss.bloquear_priors = calibrar_perfil(ss.perfil), False
 
 
 def nuevo_cliente() -> None:
     ss = st.session_state
-    ss.perfil = {**perfil_defecto(), "cliente": "Cliente Confidencial", "val_edificio": 0.0}
+    limpiar_widgets_perfil()
+    mon_actual = ss.perfil.get("moneda", "USD") if "perfil" in ss else "USD"
+    ss.perfil = {**perfil_defecto(), "cliente": "Cliente Confidencial", "moneda": mon_actual, "val_edificio": 0.0}
     fijar_tablas(pd.DataFrame(columns=COLS_POLIZAS), pd.DataFrame(columns=COLS_MATRIZ))
     ss.priors, ss.bloquear_priors = calibrar_perfil(ss.perfil), False
 
@@ -84,6 +126,7 @@ def anonimizar_activo() -> None:
 
 def aplicar_expediente(raw: str) -> None:
     ss = st.session_state
+    limpiar_widgets_perfil()
     cargado = importar_expediente(raw)
     ss.perfil = cargado["perfil"]
     fijar_tablas(cargado["polizas"], cargado["matriz"])
@@ -110,6 +153,10 @@ def fmt2(usd: float) -> str:
     return f"{pref}{usd * fac:,.2f}"
 
 
+def fmt2_nativo(monto: float, moneda: str) -> str:
+    return f"{prefijo_moneda(moneda)}{float(monto):,.2f}"
+
+
 @st.cache_data(show_spinner="Ejecutando simulación Monte Carlo...")
 def simular_cached(valor: float, priors_df: pd.DataFrame, sims: int, seed: int) -> pd.DataFrame:
     return simular(valor, priors_df, anios=sims, seed=seed)
@@ -118,7 +165,7 @@ def simular_cached(valor: float, priors_df: pd.DataFrame, sims: int, seed: int) 
 @st.cache_data(show_spinner="Calculando incertidumbre de parámetros...")
 def incertidumbre_cached(
     valor: float, rangos: pd.DataFrame, polizas: pd.DataFrame, matriz: pd.DataFrame,
-    draws: int, aversion: float, horizonte: int, perfil_items: tuple, prots_items: tuple,
+    draws: int, aversion: float, horizonte: int, perfil_json: str,
 ) -> pd.DataFrame:
-    perfil = {**dict(perfil_items), "protecciones": dict(prots_items)}
+    perfil = json.loads(perfil_json)
     return con_incertidumbre(valor, rangos, polizas, matriz, draws, 2000, aversion, horizonte, perfil=perfil)

@@ -58,13 +58,24 @@ def _sugerir_giro(texto: str) -> str:
     return "Comercio minorista general"
 
 
-def extraer_campos(t: str, tc: float = 26.0) -> dict:
-    """Extrae aseguradora, moneda, primas, suma asegurada, RC y líneas de deducible."""
+def detectar_moneda(texto: str) -> str:
+    """Detecta si una cotización está expresada en HNL (Lempiras) o USD (Dólares)."""
+    m_exp = re.search(r"moneda\s*[:\-]?\s*(lempiras?|hnl|lps\.?|d[oó]lares?|usd|us\$)", texto, re.I)
+    if m_exp:
+        tok = m_exp.group(1).lower()
+        return "HNL" if tok.startswith(("l", "h")) else "USD"
+
+    n_lps = len(re.findall(r"(?:(?<!\w)L\.?\s*\d|\bLps\.?(?:\s|\d|$)|\bHNL\b|\blempiras?\b)", texto, re.I))
+    n_usd = len(re.findall(r"(?:\bUSD\b|US\$|\$\s*\d|\bd[oó]lares?\b)", texto, re.I))
+    return "HNL" if n_lps > n_usd else "USD"
+
+
+def extraer_campos(t: str, tc: float = 26.0, convertir_a_usd: bool = False) -> dict:
+    """Extrae campos conservando la moneda nativa detectada (HNL o USD) sin convertir automáticamente."""
     low = t.lower()
-    n_lps = len(re.findall(r"(?:\bL\.|\bLps\.?|\bHNL\b)", t))
-    n_usd = len(re.findall(r"(?:\bUSD\b|\$)", t))
-    es_lempiras = n_lps > n_usd
-    div = tc if es_lempiras else 1.0
+    moneda = detectar_moneda(t)
+    es_lempiras = moneda == "HNL"
+    div = tc if (es_lempiras and convertir_a_usd) else 1.0
 
     pt = re.findall(r"prima\s+total(?:\s+anual)?[^0-9\n]{0,80}?" + NUM, t, re.I)
     pn = re.findall(r"prima\s+neta[^0-9\n]{0,40}?" + NUM, t, re.I)
@@ -75,13 +86,19 @@ def extraer_campos(t: str, tc: float = 26.0) -> dict:
     giro_txt = mt_giro.group(1).strip() if mt_giro else ""
 
     mt_rc = (
-        re.search(r"responsabilidad\s+civil[^\n]{0,80}?(?:USD|\$|L\.|Lps\.?|HNL)\s*" + NUM, t, re.I)
+        re.search(r"responsabilidad\s+civil[^\n]{0,80}?(?:US\$|USD|\$|L\.|Lps\.?|HNL|\bL\s)\s*" + NUM, t, re.I)
         or re.search(r"responsabilidad\s+civil\s+predios[^\n]*?" + NUM, t, re.I)
+    )
+
+    etiqueta_moneda = (
+        "HNL (convertido a USD)" if (es_lempiras and convertir_a_usd)
+        else ("HNL (Lempiras)" if es_lempiras else "USD (Dólares)")
     )
 
     return {
         "aseguradora": next((nombre for clave, nombre in ASEGURADORAS_HN if clave in low), ""),
-        "moneda_detectada": "HNL (convertido a USD)" if es_lempiras else "USD",
+        "moneda": "USD" if convertir_a_usd else moneda,
+        "moneda_detectada": etiqueta_moneda,
         "prima_total": round(max(map(_num, pt)) / div, 2) if pt else None,
         "prima_neta": round(_num(pn[0]) / div, 2) if pn else None,
         "suma_asegurada": round(_num(sa[0]) / div, 2) if sa else None,
@@ -93,12 +110,17 @@ def extraer_campos(t: str, tc: float = 26.0) -> dict:
     }
 
 
-def extraer_con_llm(texto: str, modelo: str = "qwen2.5:7b", url: str = "http://localhost:11434/api/generate"):
+def extraer_con_llm(
+    texto: str,
+    modelo: str = "qwen2.5:7b",
+    url: str = "http://localhost:11434/api/generate",
+    moneda: str = "USD",
+):
     """Opcional: consulta únicamente un modelo local en localhost (Ollama), sin enviar datos a internet."""
     prompt = (
         "Extrae de esta cotización de seguro un JSON con la clave 'deducibles': lista de objetos con "
         "peligro (uno exacto de " + json.dumps(PELIGROS_INDEX, ensure_ascii=False) + "), cubre (1 si el texto lo cubre, 0 si no), "
-        "pct_perdida, pct_suma (en porcentaje 0 a 100, ejemplo: 2% = 2.0, 5% = 5.0) y minimo (USD). "
+        f"pct_perdida, pct_suma (en porcentaje 0 a 100, ejemplo: 2% = 2.0, 5% = 5.0) y minimo (en {moneda}, sin convertir de moneda). "
         "Si un peligro no aparece cubierto, cubre=0. Responde SOLO JSON.\n\n" + texto[:12000]
     )
     try:
