@@ -2,7 +2,7 @@
 
 import pytest
 
-from riesgo.pdf import detectar_moneda, extraer_campos
+from riesgo.pdf import detectar_moneda, extraer_campos, extraer_matriz_deducibles
 
 
 def test_extraer_campos_usd_con_decimales():
@@ -52,3 +52,46 @@ def test_detectar_moneda_formatos_honduras():
     assert detectar_moneda("Moneda: Lempiras\nPrima total: 15,000.00") == "HNL"
     assert detectar_moneda("Moneda: Dólares\nPrima total: 800.00") == "USD"
     assert detectar_moneda("Prima total: US$ 1,200.00") == "USD"
+
+
+def test_extraer_matriz_deducibles_hnl_catastroficos_generales_y_exclusiones():
+    texto = """
+    Davivienda Seguros
+    Moneda: Lempiras
+    DEDUCIBLES:
+    Riesgos Catastróficos (Terremoto, Huracán, Inundación): 2% sobre la suma asegurada, mínimo L. 13,000.00
+    Daño eléctrico: No cubierto
+    Demás riesgos: 5% sobre la pérdida, mínimo L 6,500.00
+    """
+    filas = {r["peligro"]: r for r in extraer_matriz_deducibles(texto, moneda="HNL", tc=26.0)}
+    assert filas["Sismo"]["cubre"] is True
+    assert filas["Sismo"]["pct_suma"] == pytest.approx(2.0)
+    assert filas["Sismo"]["minimo"] == pytest.approx(13000.0)
+    assert filas["Huracán / viento / granizo"]["pct_suma"] == pytest.approx(2.0)
+    assert filas["Inundación"]["minimo"] == pytest.approx(13000.0)
+
+    assert filas["Daño eléctrico"]["cubre"] is False
+    assert filas["Incendio / rayo"]["pct_perdida"] == pytest.approx(5.0)
+    assert filas["Incendio / rayo"]["minimo"] == pytest.approx(6500.0)
+    assert filas["Explosión"]["pct_perdida"] == pytest.approx(5.0)
+
+
+def test_extraer_matriz_deducibles_umbral_escalonado_y_multilinea():
+    texto = """
+    BI Seguros del País
+    Moneda: USD
+    DEDUCIBLES
+    Incendio y rayo
+    10% sobre el reclamo, mínimo $500.00
+    Inundación: 2% sobre la pérdida, mínimo $400.00; arriba de $35,000.00: 2% sobre la suma asegurada, mínimo $500.00
+    """
+    filas = {r["peligro"]: r for r in extraer_matriz_deducibles(texto, moneda="USD", tc=26.0)}
+    assert filas["Incendio / rayo"]["pct_perdida"] == pytest.approx(10.0)
+    assert filas["Incendio / rayo"]["minimo"] == pytest.approx(500.0)
+
+    inu = filas["Inundación"]
+    assert inu["pct_perdida"] == pytest.approx(2.0)
+    assert inu["minimo"] == pytest.approx(400.0)
+    assert inu["umbral_perdida"] == pytest.approx(35000.0)
+    assert inu["pct_suma_arriba"] == pytest.approx(2.0)
+    assert inu["minimo_arriba"] == pytest.approx(500.0)

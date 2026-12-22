@@ -60,11 +60,12 @@ def polizas_y_matriz_a_usd(
     if pol.empty:
         return pol, mat
 
+    pol["aseguradora"] = pol["aseguradora"].astype(str).str.strip()
     if "moneda" not in pol.columns:
         pol["moneda"] = "USD"
     pol["moneda"] = pol["moneda"].map(lambda x: normalizar_moneda(x, "USD"))
 
-    mapa_mon = dict(zip(pol["aseguradora"].astype(str).str.strip(), pol["moneda"]))
+    mapa_mon = dict(zip(pol["aseguradora"], pol["moneda"]))
     es_hnl_pol = pol["moneda"] == "HNL"
     if es_hnl_pol.any():
         for col in COLS_DINERO_POLIZA:
@@ -73,8 +74,8 @@ def polizas_y_matriz_a_usd(
                 pol.loc[es_hnl_pol, col] = pol.loc[es_hnl_pol, col] / tc_val
 
     if not mat.empty:
-        aseg_norm = mat["aseguradora"].astype(str).str.strip()
-        mon_mat = aseg_norm.map(lambda a: mapa_mon.get(a, "USD"))
+        mat["aseguradora"] = mat["aseguradora"].astype(str).str.strip()
+        mon_mat = mat["aseguradora"].map(lambda a: mapa_mon.get(a, "USD"))
         es_hnl_mat = mon_mat == "HNL"
         if es_hnl_mat.any():
             for col in COLS_DINERO_MATRIZ:

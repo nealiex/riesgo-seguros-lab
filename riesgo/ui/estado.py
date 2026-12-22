@@ -73,7 +73,7 @@ def sanear_polizas(polizas_df: pd.DataFrame, moneda_defecto: str = "USD") -> pd.
             else:
                 pol[col] = 0.0
 
-    pol["aseguradora"] = pol["aseguradora"].fillna("").astype(str)
+    pol["aseguradora"] = pol["aseguradora"].fillna("").astype(str).str.strip()
     pol["moneda"] = pol["moneda"].map(lambda x: normalizar_moneda(x, mon_def)).astype(str)
     for c in ("prima_neta", "prima_total", "suma_asegurada", "rc_limite"):
         pol[c] = pd.to_numeric(pol[c], errors="coerce").fillna(0.0).astype("float64")

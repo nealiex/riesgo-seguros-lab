@@ -9,28 +9,40 @@ from riesgo.core import (
     COLS_PATRIMONIO, GIROS, a_usd, calibrar_perfil, convertir_monto,
     normalizar_moneda, plantilla_matriz,
 )
-from riesgo.pdf import extraer_campos, extraer_con_llm, leer_pdf
+from riesgo.pdf import extraer_campos, extraer_con_llm, extraer_matriz_deducibles, leer_pdf
 from riesgo.ui.estado import fijar_tablas, fmt2_nativo, limpiar_widgets_perfil
+
+COLS_DED = [
+    "cubre", "pct_perdida", "pct_suma", "minimo",
+    "umbral_perdida", "pct_perdida_arriba", "pct_suma_arriba", "minimo_arriba",
+]
+
+
+def _aplicar_deducibles_a_matriz(mat: pd.DataFrame, items: list[dict]) -> pd.DataFrame:
+    for d in items or []:
+        ix = mat.index[mat["peligro"] == d.get("peligro")]
+        if len(ix):
+            for col in COLS_DED:
+                if col in d and d[col] is not None:
+                    mat.loc[ix, col] = bool(d[col]) if col == "cubre" else float(d[col])
+    return mat
 
 
 def _render_carga_pdf() -> None:
     ss = st.session_state
     st.subheader("Cargar cotizaciones en PDF")
     st.caption(
-        "Los archivos PDF se leen únicamente en memoria temporal y conservan su moneda original (**HNL** o **USD**) "
-        "sin convertirla automáticamente."
+        "Los archivos PDF se leen únicamente en memoria temporal, detectan automáticamente su moneda (**HNL** o **USD**) "
+        "y extraen la matriz de coberturas y deducibles por peligro."
     )
     up = st.file_uploader("Sube una o más cotizaciones en PDF", type="pdf", accept_multiple_files=True)
-    usar_llm = st.checkbox("Usar LLM local (Ollama en localhost) para extraer deducibles — opcional")
+    usar_llm = st.checkbox("Usar LLM local (Ollama en localhost) para refinar deducibles — opcional")
     modelo = st.text_input("Modelo de Ollama", "qwen2.5:7b") if usar_llm else None
 
     for f in up or []:
         texto_pdf = leer_pdf(f)
         c = extraer_campos(texto_pdf, tc=ss.perfil["tc"])
         with st.expander(f"{f.name} ({c['moneda_detectada']})", expanded=True):
-            if c["lineas_deducible"]:
-                st.write("Líneas con deducibles detectadas:", c["lineas_deducible"])
-
             col_a, col_m = st.columns([2.2, 0.8])
             nombre = col_a.text_input("Nombre de la aseguradora", c["aseguradora"] or f"Aseguradora ({f.name})", key=f"n_{f.name}").strip()
             mon_pdf = col_m.selectbox(
@@ -47,21 +59,29 @@ def _render_carga_pdf() -> None:
             sa_val = p3.number_input(f"Suma asegurada ({mon_pdf})", value=float(c["suma_asegurada"] or sa_fallback), min_value=0.0, step=1000.0, key=f"sa_{f.name}")
             rc_val = p4.number_input(f"Límite RC ({mon_pdf})", value=float(c["rc_limite"] or 0.0), min_value=0.0, step=500.0, key=f"rc_{f.name}")
 
+            ded_auto = extraer_matriz_deducibles(texto_pdf, moneda=mon_pdf, tc=ss.perfil["tc"])
+            n_det = sum(1 for d in ded_auto if d.get("detectado"))
+            if n_det > 0:
+                st.success(f"✅ Matriz de cobertura y deducibles detectada automáticamente ({n_det} de {len(ded_auto)} peligros en {mon_pdf}).")
+                prev_df = pd.DataFrame(ded_auto)[["peligro", "cubre", "pct_perdida", "pct_suma", "minimo", "umbral_perdida"]]
+                prev_df.columns = ["Peligro", "Cubre", "% Pérdida", "% Suma Aseg.", f"Mínimo ({mon_pdf})", f"Umbral ({mon_pdf})"]
+                st.dataframe(prev_df, width="stretch", hide_index=True)
+            else:
+                st.info("No se detectaron reglas de deducible legibles en el texto del PDF; podrás completarlas abajo en la matriz editable.")
+
+            if c["lineas_deducible"]:
+                with st.expander("Ver líneas de deducibles detectadas en el PDF", expanded=False):
+                    st.write(c["lineas_deducible"])
+
             b1, b2 = st.columns(2)
             if b1.button("➕ Añadir / actualizar cotización en comparador", key=f"b_{f.name}", width="stretch"):
-                mat = plantilla_matriz(nombre, moneda=mon_pdf)
+                mat = _aplicar_deducibles_a_matriz(plantilla_matriz(nombre, moneda=mon_pdf), ded_auto)
                 if usar_llm and modelo:
-                    ded = extraer_con_llm(texto_pdf, modelo, moneda=mon_pdf)
-                    if ded:
-                        for d in ded:
-                            ix = mat.index[mat["peligro"] == d.get("peligro")]
-                            if len(ix):
-                                mat.loc[ix, ["cubre", "pct_perdida", "pct_suma", "minimo"]] = [
-                                    bool(d.get("cubre", 1)), float(d.get("pct_perdida", 0)),
-                                    float(d.get("pct_suma", 0)), float(d.get("minimo", 0)),
-                                ]
+                    ded_llm = extraer_con_llm(texto_pdf, modelo, moneda=mon_pdf)
+                    if ded_llm:
+                        mat = _aplicar_deducibles_a_matriz(mat, ded_llm)
                     else:
-                        st.warning("El LLM local no respondió; completa los deducibles manualmente abajo.")
+                        st.warning("El LLM local no respondió; se conservaron los deducibles detectados automáticamente.")
 
                 pol_act, mat_act = ss.get("polizas_actual", ss.polizas_base), ss.get("matriz_actual", ss.matriz_base)
                 nueva_pol = pd.DataFrame([{
