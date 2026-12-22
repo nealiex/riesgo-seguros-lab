@@ -63,8 +63,8 @@ def _render_carga_pdf() -> None:
             n_det = sum(1 for d in ded_auto if d.get("detectado"))
             if n_det > 0:
                 st.success(f"✅ Matriz de cobertura y deducibles detectada automáticamente ({n_det} de {len(ded_auto)} peligros en {mon_pdf}).")
-                prev_df = pd.DataFrame(ded_auto)[["peligro", "cubre", "pct_perdida", "pct_suma", "minimo", "umbral_perdida"]]
-                prev_df.columns = ["Peligro", "Cubre", "% Pérdida", "% Suma Aseg.", f"Mínimo ({mon_pdf})", f"Umbral ({mon_pdf})"]
+                prev_df = pd.DataFrame(ded_auto)[["peligro", "cubre", "pct_perdida", "pct_suma", "minimo", "umbral_perdida", "pct_suma_arriba", "minimo_arriba"]]
+                prev_df.columns = ["Peligro", "Cubre", "% Pérdida", "% Suma Aseg.", f"Mínimo ({mon_pdf})", f"Umbral ({mon_pdf})", "% Suma > Umbral", f"Mín. > Umbral ({mon_pdf})"]
                 st.dataframe(prev_df, width="stretch", hide_index=True)
             else:
                 st.info("No se detectaron reglas de deducible legibles en el texto del PDF; podrás completarlas abajo en la matriz editable.")
@@ -91,7 +91,10 @@ def _render_carga_pdf() -> None:
                     "prima_total": float(pt_val),
                     "suma_asegurada": float(sa_val),
                     "rc_limite": float(rc_val),
-                    "cubre_edificio": True, "cubre_contenidos": False, "cubre_lucro": False, "solidez": 5, "servicio": 5,
+                    "cubre_edificio": True,
+                    "cubre_contenidos": bool(c.get("cubre_contenidos", False)),
+                    "cubre_lucro": bool(c.get("cubre_lucro", False)),
+                    "solidez": 5, "servicio": 5,
                 }])
                 fijar_tablas(
                     pd.concat([pol_act[pol_act["aseguradora"] != nombre], nueva_pol], ignore_index=True),
